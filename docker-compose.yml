@@ -1,0 +1,66 @@
+services:
+  # ---- LLM 推論服務 ----
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "11434:11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    # 有 NVIDIA GPU 的話，取消下方註解：
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  # ---- 一次性任務：下載模型後結束 ----
+  ollama-pull:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-qwen2.5:3b}"]
+    restart: "no"
+
+  # ---- MCP Server（Streamable HTTP, http://mcp-server:8001/mcp）----
+  mcp-server:
+    build: ./mcp-server
+    ports:
+      - "8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8001), 2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # ---- Chat 服務（FastAPI + 網頁介面）----
+  chatbot:
+    build: ./chatbot
+    ports:
+      - "8000:8000"
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
+      MCP_SERVER_URL: http://mcp-server:8001/mcp
+      # 0 = 自動。混合架構 CPU 建議設成效能核數量附近（例如 6），見 README/對話說明
+      OLLAMA_NUM_THREAD: ${OLLAMA_NUM_THREAD:-6}
+    depends_on:
+      ollama-pull:
+        condition: service_completed_successfully
+      mcp-server:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  ollama_data:

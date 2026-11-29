@@ -1,0 +1,3 @@
+mcp>=2.3,<3
+# python:slim 映像沒有系統時區資料庫，zoneinfo 需要此套件
+tzdata

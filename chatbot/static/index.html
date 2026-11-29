@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ollama + MCP Chat</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --text:#1f2328; --muted:#6b7280; --user:#2563eb; --border:#e5e7eb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111418; --card:#1b1f25; --text:#e6e8eb; --muted:#9aa4b2; --user:#3b82f6; --border:#2c333d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.6 system-ui,"Noto Sans TC",sans-serif;
+         height:100dvh; display:flex; flex-direction:column; max-width:760px; margin-inline:auto; }
+  header { padding:12px 16px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border); }
+  header h1 { font-size:16px; margin:0; }
+  header button { background:none; border:1px solid var(--border); color:var(--muted); border-radius:6px; padding:4px 10px; cursor:pointer; }
+  #log { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:12px; }
+  .msg { max-width:85%; padding:10px 14px; border-radius:14px; white-space:pre-wrap; word-break:break-word; background:var(--card); border:1px solid var(--border); }
+  .msg.user { align-self:flex-end; background:var(--user); color:#fff; border-color:transparent; }
+  .msg.bot { align-self:flex-start; }
+  .tool { align-self:flex-start; font:12px/1.5 ui-monospace,Consolas,monospace; color:var(--muted); border-left:3px solid var(--border); padding:2px 10px; white-space:pre-wrap; word-break:break-all; }
+  form { display:flex; gap:8px; padding:12px 16px; border-top:1px solid var(--border); }
+  input { flex:1; padding:10px 12px; border-radius:10px; border:1px solid var(--border); background:var(--card); color:var(--text); font:inherit; }
+  form button { padding:10px 18px; border:0; border-radius:10px; background:var(--user); color:#fff; font:inherit; cursor:pointer; }
+  form button:disabled { opacity:.5; cursor:wait; }
+</style>
+</head>
+<body>
+<header><h1>Ollama + MCP Chat</h1><button id="reset" type="button">清除對話</button></header>
+<div id="log"></div>
+<form id="form">
+  <input id="input" placeholder="試試：現在台北幾點？／原價 1280 打八折多少錢？" autocomplete="off" autofocus>
+  <button id="send">送出</button>
+</form>
+<script>
+const log = document.getElementById('log');
+const form = document.getElementById('form');
+const input = document.getElementById('input');
+const send = document.getElementById('send');
+let sid = null;
+try { sid = localStorage.getItem('sid'); } catch {}
+if (!sid) { sid = crypto.randomUUID(); try { localStorage.setItem('sid', sid); } catch {} }
+
+function add(cls, text) {
+  const el = document.createElement('div');
+  el.className = cls; el.textContent = text;
+  log.appendChild(el); log.scrollTop = log.scrollHeight;
+  return el;
+}
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = ''; send.disabled = true;
+  add('msg user', text);
+  const pending = add('msg bot', '思考中…');
+  const t0 = Date.now();
+  let stage = '思考中…';
+  const tick = () => {
+    pending.textContent = `${stage} 已等待 ${Math.round((Date.now() - t0) / 1000)} 秒（CPU 推論較慢，請耐心等候）`;
+  };
+  const timer = setInterval(tick, 1000);
+  let bubble = null;   // 目前正在append文字的氣泡；遇到工具呼叫後會重開一個
+  let toolEl = null;   // 目前的工具紀錄
+  let placeholder = false;  // bubble 目前是否只是階段提示文字
+  let gotFirst = false;
+  const handle = (ev) => {
+    if (ev.type === 'status') {
+      // 第 1 輪：模型在決定是否要用工具（只會輸出工具呼叫，沒有文字可顯示）
+      // 之後的輪次：模型根據工具結果組織答案
+      stage = ev.round === 1 ? '模型正在判斷是否需要使用工具…' : '模型正在根據工具結果撰寫回答…';
+      if (!gotFirst) tick();
+      else { bubble = add('msg bot', stage); placeholder = true; }
+      return;
+    }
+    if (!gotFirst) { gotFirst = true; clearInterval(timer); pending.remove(); }
+    if (ev.type === 'token') {
+      if (!bubble) bubble = add('msg bot', '');
+      if (placeholder) { bubble.textContent = ''; placeholder = false; }
+      bubble.textContent += ev.text;
+    } else if (ev.type === 'tool_call') {
+      if (placeholder && bubble) bubble.remove();
+      placeholder = false;
+      bubble = null;
+      toolEl = add('tool', `🔧 ${ev.name}(${JSON.stringify(ev.arguments)})\n→ 執行中…`);
+    } else if (ev.type === 'tool_result') {
+      toolEl.textContent = toolEl.textContent.replace('→ 執行中…', '→ ' + ev.result);
+    } else if (ev.type === 'error') {
+      throw new Error(ev.detail);
+    }
+    log.scrollTop = log.scrollHeight;
+  };
+  try {
+    const r = await fetch('/api/chat/stream', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({session_id: sid, message: text})
+    });
+    if (!r.ok) throw new Error(r.statusText);
+    // 手動解析 SSE：以空行(\n\n)分隔事件，每個事件是 "data: {json}"
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, {stream: true});
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+        if (chunk.startsWith('data: ')) handle(JSON.parse(chunk.slice(6)));
+      }
+    }
+  } catch (err) {
+    if (!gotFirst) { pending.textContent = '錯誤：' + err.message; }
+    else add('msg bot', '錯誤：' + err.message);
+  } finally {
+    clearInterval(timer);
+    send.disabled = false; input.focus();
+  }
+});
+
+document.getElementById('reset').addEventListener('click', async () => {
+  await fetch('/api/reset/' + sid, {method: 'POST'});
+  log.innerHTML = '';
+});
+</script>
+</body>
+</html>
