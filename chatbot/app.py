@@ -20,6 +20,8 @@ from mcp import Client
 from ollama import AsyncClient, Message
 from pydantic import BaseModel
 
+import db
+
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("chatbot")
 
@@ -29,6 +31,8 @@ MCP_SERVER_URL = os.getenv("MCP_SERVER_URL", "http://localhost:8001/mcp")
 # 推論用的 CPU 執行緒數；0 = 交給 Ollama 自動決定。
 # 在混合架構 CPU（效能核 + 效率核）上，自動值（用滿所有核心）實測慢了約 100 倍。
 OLLAMA_NUM_THREAD = int(os.getenv("OLLAMA_NUM_THREAD", "0"))
+# 取樣溫度：0 = 每次選機率最高的 token，結果穩定、可重現（工具呼叫建議用低溫）。
+OLLAMA_TEMPERATURE = float(os.getenv("OLLAMA_TEMPERATURE", "0"))
 
 MAX_TOOL_ROUNDS = 5  # 單次提問最多往返呼叫工具的次數，避免無限迴圈
 MAX_HISTORY = 40  # 每個 session 保留的訊息數上限
@@ -68,6 +72,50 @@ def to_ollama_tool(tool: Any) -> dict[str, Any]:
     }
 
 
+def to_dict(msg: Any) -> dict[str, Any]:
+    """歷史裡的訊息可能是 dict，也可能是 ollama 的 Message 物件；統一轉成可存成 JSON 的 dict。"""
+    return msg if isinstance(msg, dict) else msg.model_dump(exclude_none=True)
+
+
+def trim_history(history: list[Any]) -> None:
+    """只保留最近 MAX_HISTORY 則，且開頭必須是 user 訊息（避免以孤立的 tool 訊息開頭）。"""
+    del history[:-MAX_HISTORY]
+    while history and not (isinstance(history[0], dict) and history[0].get("role") == "user"):
+        history.pop(0)
+
+
+def get_history(session_id: str) -> list[Any]:
+    """取得 session 的記憶體歷史；伺服器重啟後第一次用到時，從資料庫載回最近的訊息。"""
+    if session_id not in state.sessions:
+        restored = db.load_recent(session_id, MAX_HISTORY)
+        trim_history(restored)
+        state.sessions[session_id] = restored
+        if restored:
+            log.info("[%s] 從資料庫還原 %d 則訊息", session_id, len(restored))
+    return state.sessions[session_id]
+
+
+def to_display(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """把原始訊息整理成前端要顯示的項目：user / bot / tool（工具結果併回對應的呼叫）。"""
+    out: list[dict[str, Any]] = []
+    waiting: list[dict[str, Any]] = []  # 已顯示、還在等結果的工具呼叫（依序對應）
+    for m in messages:
+        role = m.get("role")
+        if role == "user":
+            out.append({"type": "user", "text": m.get("content", "")})
+        elif role == "assistant":
+            if (m.get("content") or "").strip():
+                out.append({"type": "bot", "text": m["content"]})
+            for tc in m.get("tool_calls") or []:
+                fn = tc.get("function", {})
+                item = {"type": "tool", "name": fn.get("name"), "arguments": fn.get("arguments", {}), "result": ""}
+                out.append(item)
+                waiting.append(item)
+        elif role == "tool" and waiting:
+            waiting.pop(0)["result"] = m.get("content", "")
+    return out
+
+
 def result_to_text(result: Any) -> str:
     """把 MCP CallToolResult 轉成給 LLM 讀的純文字。"""
     parts = [c.text for c in result.content if getattr(c, "type", None) == "text"]
@@ -79,6 +127,8 @@ def result_to_text(result: Any) -> str:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    db.init()
+    log.info("對話資料庫: %s", db.DB_PATH)
     async with AsyncExitStack() as stack:
         state.ollama = AsyncClient(host=OLLAMA_HOST)
 
@@ -122,7 +172,7 @@ async def run_agent(session_id: str, message: str) -> AsyncIterator[dict[str, An
       {"type": "tool_result", "name": ..., "result": "..."} 工具執行結果
       {"type": "done"}                                      全部完成
     """
-    history = state.sessions.setdefault(session_id, [])
+    history = get_history(session_id)
     log.info("[%s] ===== 新提問: %s", session_id, message)
     base = len(history)  # 失敗或中斷時，回復到這個長度
     history.append({"role": "user", "content": message})
@@ -141,7 +191,10 @@ async def run_agent(session_id: str, message: str) -> AsyncIterator[dict[str, An
                     messages=[{"role": "system", "content": SYSTEM_PROMPT}, *history],
                     tools=state.tools,
                     stream=True,
-                    options={"num_thread": OLLAMA_NUM_THREAD} if OLLAMA_NUM_THREAD > 0 else None,
+                    options={
+                        "temperature": OLLAMA_TEMPERATURE,
+                        **({"num_thread": OLLAMA_NUM_THREAD} if OLLAMA_NUM_THREAD > 0 else {}),
+                    },
                 )
                 async for chunk in stream:
                     part = chunk.message
@@ -185,14 +238,17 @@ async def run_agent(session_id: str, message: str) -> AsyncIterator[dict[str, An
                 history.append({"role": "assistant", "content": notice})
                 yield {"type": "token", "text": notice}
             ok = True
+            # 只在整次提問成功後才寫入，所以資料庫裡不會有半成品。
+            # 要在截斷記憶體歷史「之前」寫，資料庫才保有完整紀錄。
+            try:
+                db.save_messages(session_id, [to_dict(m) for m in history[base:]])
+            except Exception:  # noqa: BLE001  存檔失敗不該讓這次回答作廢
+                log.exception("[%s] 寫入資料庫失敗", session_id)
         finally:
             if not ok:  # 出錯或使用者中途離開：移除這次的半成品，避免歷史殘缺
                 del history[base:]
 
-    del history[:-MAX_HISTORY]
-    # 避免截斷後以 tool 訊息開頭
-    while history and not (isinstance(history[0], dict) and history[0].get("role") == "user"):
-        history.pop(0)
+    trim_history(history)
     yield {"type": "done"}
 
 
@@ -237,7 +293,14 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
 @app.post("/api/reset/{session_id}")
 async def reset(session_id: str) -> dict[str, bool]:
     state.sessions.pop(session_id, None)
+    db.clear(session_id)
     return {"ok": True}
+
+
+@app.get("/api/history/{session_id}")
+async def history_of(session_id: str) -> dict[str, Any]:
+    """回傳該 session 的完整對話（來自資料庫），供網頁重新整理後還原畫面。"""
+    return {"items": to_display(db.load_all(session_id))}
 
 
 @app.get("/")

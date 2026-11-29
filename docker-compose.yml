@@ -55,6 +55,9 @@ services:
       MCP_SERVER_URL: http://mcp-server:8001/mcp
       # 0 = 自動。混合架構 CPU 建議設成效能核數量附近（例如 6），見 README/對話說明
       OLLAMA_NUM_THREAD: ${OLLAMA_NUM_THREAD:-6}
+      CHAT_DB: /data/chat.db
+    volumes:
+      - chat_data:/data   # 對話紀錄（SQLite）；容器重建也不會消失
     depends_on:
       ollama-pull:
         condition: service_completed_successfully
@@ -64,3 +67,4 @@ services:
 
 volumes:
   ollama_data:
+  chat_data:

@@ -49,6 +49,21 @@ function add(cls, text) {
   return el;
 }
 
+// 頁面載入時，從伺服器還原這個 session 先前的對話
+(async () => {
+  try {
+    const r = await fetch('/api/history/' + sid);
+    if (!r.ok) return;
+    const {items} = await r.json();
+    for (const it of items) {
+      if (it.type === 'user') add('msg user', it.text);
+      else if (it.type === 'bot') add('msg bot', it.text);
+      else if (it.type === 'tool')
+        add('tool', `🔧 ${it.name}(${JSON.stringify(it.arguments)})\n→ ${it.result}`);
+    }
+  } catch {}
+})();
+
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   const text = input.value.trim();
