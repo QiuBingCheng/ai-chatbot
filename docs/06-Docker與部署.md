@@ -30,4 +30,5 @@ docker compose up --build -d mcp-server chatbot
 - 兩邊不能同時佔用 11434 埠，切換前先停掉另一邊。
 - 相關環境變數：`OLLAMA_MODEL`、`OLLAMA_URL`、`OLLAMA_THINK`、`OLLAMA_NUM_THREAD`。
 - `./data` 以唯讀方式掛載進 mcp-server（`FAB_DB=/data/fab.db`）；沒有 `data/fab.db` 時 MCP Server 會啟動失敗，先跑 `python tools/seed_fab_db.py`。
+- `gantt-api` 服務（port 8002）同樣唯讀掛載 `./data`，與 mcp-server 各自獨立。
 - 修改 `mcp-server/` 內任何檔案（含新增的 `fab_data.py`）後要重新 build；Dockerfile 需 COPY 新檔。
