@@ -87,4 +87,4 @@ For each function call, return a json object with function name and arguments wi
 - **不同模型的模板不同**：Qwen 系列用 `<tool_call>`，其他模型（Llama、Mistral 等）的特殊標記不一樣；換模型時，MCP 與應用程式不用改，是推論引擎的模板在負責轉譯。
 - **Qwen3 的 thinking**：模型可能先輸出 `<think>...</think>`，所以專案預設以 `OLLAMA_THINK=0` 關閉。
 
-可以用 `ollama show --modelfile qwen3:14b` 看實際的 `TEMPLATE`，驗證上面附錄的渲染結果。
+附錄的模板來自本機實際執行 `ollama show --modelfile qwen3:14b` 的 `TEMPLATE`；換模型時用同一個指令，就能看到該模型的工具渲染格式。
