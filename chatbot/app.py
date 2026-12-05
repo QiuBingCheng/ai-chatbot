@@ -116,6 +116,31 @@ def to_display(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def extract_text_tool_calls(content: str) -> list[Any]:
+    """備援：模型有時會把工具呼叫當成「文字」輸出（例如開頭的 <tool_call> 標記壞掉，
+    Ollama 就認不出來，原樣當成回答）。這裡從文字中找出 JSON 並還原成真正的工具呼叫。
+
+    只接受「名稱是已註冊的工具」且「arguments 是物件」的 JSON，避免把一般回答
+    （例如使用者要求列出 JSON 範例）誤判成工具呼叫。
+    """
+    known = {t["function"]["name"] for t in state.tools}
+    decoder = json.JSONDecoder()
+    found: list[Any] = []
+    i = content.find("{")
+    while i != -1:
+        try:
+            obj, end = decoder.raw_decode(content, i)
+        except json.JSONDecodeError:
+            i = content.find("{", i + 1)
+            continue
+        if isinstance(obj, dict) and obj.get("name") in known and isinstance(obj.get("arguments"), dict):
+            found.append(Message.ToolCall(function=Message.ToolCall.Function(name=obj["name"], arguments=obj["arguments"])))
+            i = content.find("{", end)
+        else:
+            i = content.find("{", i + 1)
+    return found
+
+
 def result_to_text(result: Any) -> str:
     """把 MCP CallToolResult 轉成給 LLM 讀的純文字。"""
     parts = [c.text for c in result.content if getattr(c, "type", None) == "text"]
@@ -168,6 +193,7 @@ async def run_agent(session_id: str, message: str) -> AsyncIterator[dict[str, An
     事件：
       {"type": "status", "round": 1}                        開始第幾輪問模型（尚無內容可顯示）
       {"type": "token", "text": "..."}                      模型輸出的一小段文字
+      {"type": "discard"}                                   丟棄本輪已送出的文字（它其實是壞掉的工具呼叫）
       {"type": "tool_call", "name": ..., "arguments": {}}   模型要求呼叫工具
       {"type": "tool_result", "name": ..., "result": "..."} 工具執行結果
       {"type": "done"}                                      全部完成
@@ -203,6 +229,18 @@ async def run_agent(session_id: str, message: str) -> AsyncIterator[dict[str, An
                         yield {"type": "token", "text": part.content}
                     if part.tool_calls:  # 工具呼叫通常在某一塊裡一次給齊
                         tool_calls.extend(part.tool_calls)
+
+                # 備援：沒有正式的工具呼叫，但文字其實是一段工具呼叫 JSON -> 還原它
+                if not tool_calls and content:
+                    recovered = extract_text_tool_calls(content)
+                    if recovered:
+                        log.warning(
+                            "[%s] 第%d輪：模型把工具呼叫當成文字輸出，已還原 %d 個。原文: %r",
+                            session_id, round_no, len(recovered), content,
+                        )
+                        tool_calls = recovered
+                        content = ""  # 丟掉那段亂碼，不存進歷史，免得之後的對話被它污染
+                        yield {"type": "discard"}  # 通知前端移除剛才已顯示的那段文字
 
                 history.append(Message(role="assistant", content=content, tool_calls=tool_calls or None))
 
@@ -242,6 +280,7 @@ async def run_agent(session_id: str, message: str) -> AsyncIterator[dict[str, An
             # 要在截斷記憶體歷史「之前」寫，資料庫才保有完整紀錄。
             try:
                 db.save_messages(session_id, [to_dict(m) for m in history[base:]])
+                db.upsert_conversation(session_id, db.make_title(message))
             except Exception:  # noqa: BLE001  存檔失敗不該讓這次回答作廢
                 log.exception("[%s] 寫入資料庫失敗", session_id)
         finally:
@@ -280,6 +319,8 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
         async for event in run_agent(req.session_id, req.message):
             if event["type"] == "token":
                 reply += event["text"]
+            elif event["type"] == "discard":
+                reply = ""
             elif event["type"] == "tool_call":
                 tool_trace.append({"name": event["name"], "arguments": event["arguments"]})
             elif event["type"] == "tool_result":
@@ -290,10 +331,19 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
     return {"reply": reply, "tool_calls": tool_trace}
 
 
-@app.post("/api/reset/{session_id}")
-async def reset(session_id: str) -> dict[str, bool]:
+@app.get("/api/conversations")
+async def list_conversations() -> dict[str, Any]:
+    """對話列表（最近更新的在前）。"""
+    return {"items": db.list_conversations()}
+
+
+@app.delete("/api/conversations/{session_id}")
+async def delete_conversation(session_id: str) -> dict[str, bool]:
+    # 正在回答中的對話不能刪：否則回答完成時，run_agent 會把訊息又寫回來
+    if chat_lock.locked():
+        raise HTTPException(status_code=409, detail="目前正在回答中，請稍後再刪除")
     state.sessions.pop(session_id, None)
-    db.clear(session_id)
+    db.delete_conversation(session_id)
     return {"ok": True}
 
 
