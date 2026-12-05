@@ -41,3 +41,21 @@ data: {"type":"done"}
 - 改善方向：GPU、較小模型、保持模型載入（keep-alive）。
 - 較小模型（如 `qwen2.5:1.5b`）可能更快，但準確度與工具呼叫品質需要測試；目前預設 `qwen2.5:3b`。
 - 相關設定：`OLLAMA_NUM_THREAD`、`OLLAMA_TEMPERATURE`。
+
+## 使用 Intel Arc 內顯加速（Windows 本機 Ollama）
+
+**問題**：Docker（WSL2）內的 Ollama 用不到 Intel 內顯，只能純 CPU 推論。
+
+**做法**：把 Ollama 移到 Windows 本機執行，Chatbot 容器連過去。
+
+1. 安裝 Windows 版 Ollama。
+2. 設使用者環境變數：`OLLAMA_VULKAN=1`、`OLLAMA_IGPU_ENABLE=1`，**完全重啟** Ollama（沒設 `OLLAMA_IGPU_ENABLE` 時 log 會寫 `dropping integrated GPU`）。
+3. 用 `ollama ps` 確認 PROCESSOR 欄為 `100% GPU`。
+4. Docker 內的連線位址用 `http://host.docker.internal:11434`（**不是** `docker.internal`）。
+
+**實測**（Arc 130T）：`qwen2.5:7b` 生成約 11 tokens/秒；改用 `qwen3:14b` 後工具呼叫更穩，但一次提問約 1 分鐘。
+
+**注意**：
+- `OLLAMA_HOST=0.0.0.0` 會讓區網也連得到 Ollama（沒有認證）；只在 Docker Desktop 連不上時才需要。
+- 原生 Ollama 的模型與 Docker volume 內的模型是分開的，要另外 `ollama pull`。
+- Qwen3 會輸出思考內容，已用 `OLLAMA_THINK=0` 關閉。
