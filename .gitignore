@@ -44,3 +44,9 @@ htmlcov/
 # OS generated files
 .DS_Store
 Thumbs.db
+
+# Local SQLite databases (chat history is stored in a Docker volume, not in the repo)
+*.db
+
+# Local notes for handing a session over to the next one
+SESSION_HANDOFF.md
