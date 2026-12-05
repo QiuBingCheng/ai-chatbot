@@ -59,3 +59,11 @@ data: {"type":"done"}
 - `OLLAMA_HOST=0.0.0.0` 會讓區網也連得到 Ollama（沒有認證）；只在 Docker Desktop 連不上時才需要。
 - 原生 Ollama 的模型與 Docker volume 內的模型是分開的，要另外 `ollama pull`。
 - Qwen3 會輸出思考內容，已用 `OLLAMA_THINK=0` 關閉。
+
+## Context 長度（num_ctx）
+
+- context = 一次請求模型能看到的 token 總數上限，包含 system prompt、工具定義、歷史、工具結果與回答。
+- 本專案 system prompt + 11 個工具定義就約 3000 token；實測一次含歷史的請求輸入達 4514 token，超過 Ollama 預設的 4096（超過會悄悄截掉最前面的內容）。
+- 已設 `OLLAMA_NUM_CTX`（預設 8192），`ollama ps` 的 CONTEXT 欄可確認；14b 載入大小由 9.7 GB 增為約 10 GB。
+- chatbot 每輪會記錄 token 數：`docker compose logs -f chatbot | grep "token："`。
+- context 越大，提示處理越慢；不夠再加到 16384。

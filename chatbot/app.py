@@ -35,6 +35,8 @@ OLLAMA_NUM_THREAD = int(os.getenv("OLLAMA_NUM_THREAD", "0"))
 OLLAMA_TEMPERATURE = float(os.getenv("OLLAMA_TEMPERATURE", "0"))
 # Qwen3 這類模型會先「思考」再回答，會明顯變慢；預設關閉，要開設 OLLAMA_THINK=1
 OLLAMA_THINK = os.getenv("OLLAMA_THINK", "0") == "1"
+# context 長度（token）。system prompt + 工具定義就約 3000 token，4096 太緊，預設 8192
+OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "8192"))
 
 MAX_TOOL_ROUNDS = 5  # 單次提問最多往返呼叫工具的次數，避免無限迴圈
 MAX_HISTORY = 40  # 每個 session 保留的訊息數上限
@@ -229,6 +231,7 @@ async def run_agent(session_id: str, message: str) -> AsyncIterator[dict[str, An
                     think=OLLAMA_THINK,
                     options={
                         "temperature": OLLAMA_TEMPERATURE,
+                        "num_ctx": OLLAMA_NUM_CTX,
                         **({"num_thread": OLLAMA_NUM_THREAD} if OLLAMA_NUM_THREAD > 0 else {}),
                     },
                 )
