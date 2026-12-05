@@ -1,7 +1,10 @@
 services:
-  # ---- LLM 推論服務 ----
+  # ---- LLM 推論服務（備用：容器內 CPU 版）----
+  # 預設改用 Windows 本機的 Ollama（可用 Arc 內顯加速）。
+  # 要改回容器版：docker compose --profile docker-ollama up -d，並設 OLLAMA_URL=http://ollama:11434
   ollama:
     image: ollama/ollama:latest
+    profiles: ["docker-ollama"]
     volumes:
       - ollama_data:/root/.ollama
     ports:
@@ -24,6 +27,7 @@ services:
   # ---- 一次性任務：下載模型後結束 ----
   ollama-pull:
     image: ollama/ollama:latest
+    profiles: ["docker-ollama"]
     depends_on:
       ollama:
         condition: service_healthy
@@ -35,6 +39,10 @@ services:
   # ---- MCP Server（Streamable HTTP, http://mcp-server:8001/mcp）----
   mcp-server:
     build: ./mcp-server
+    environment:
+      FAB_DB: /data/fab.db
+    volumes:
+      - ./data:/data:ro   # 機台模擬資料（SQLite），由 tools/seed_fab_db.py 產生
     ports:
       - "8001:8001"
     healthcheck:
@@ -50,17 +58,18 @@ services:
     ports:
       - "8000:8000"
     environment:
-      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_HOST: ${OLLAMA_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
+      OLLAMA_THINK: ${OLLAMA_THINK:-0}
       MCP_SERVER_URL: http://mcp-server:8001/mcp
       # 0 = 自動。混合架構 CPU 建議設成效能核數量附近（例如 6），見 README/對話說明
       OLLAMA_NUM_THREAD: ${OLLAMA_NUM_THREAD:-6}
       CHAT_DB: /data/chat.db
     volumes:
       - chat_data:/data   # 對話紀錄（SQLite）；容器重建也不會消失
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
-      ollama-pull:
-        condition: service_completed_successfully
       mcp-server:
         condition: service_healthy
     restart: unless-stopped

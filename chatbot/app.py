@@ -33,6 +33,8 @@ MCP_SERVER_URL = os.getenv("MCP_SERVER_URL", "http://localhost:8001/mcp")
 OLLAMA_NUM_THREAD = int(os.getenv("OLLAMA_NUM_THREAD", "0"))
 # 取樣溫度：0 = 每次選機率最高的 token，結果穩定、可重現（工具呼叫建議用低溫）。
 OLLAMA_TEMPERATURE = float(os.getenv("OLLAMA_TEMPERATURE", "0"))
+# Qwen3 這類模型會先「思考」再回答，會明顯變慢；預設關閉，要開設 OLLAMA_THINK=1
+OLLAMA_THINK = os.getenv("OLLAMA_THINK", "0") == "1"
 
 MAX_TOOL_ROUNDS = 5  # 單次提問最多往返呼叫工具的次數，避免無限迴圈
 MAX_HISTORY = 40  # 每個 session 保留的訊息數上限
@@ -44,6 +46,13 @@ SYSTEM_PROMPT = (
     "重要：若後一個工具需要用到前一個工具的結果，每次回覆只能呼叫「一個」工具："
     "先呼叫前一個，等看到結果之後，下一次回覆才呼叫後一個。"
     "絕對不要在同一次回覆中同時呼叫有先後依賴的工具。"
+    "你也能查詢半導體蝕刻機台（LAM-KIYO-01~03、LAM-FLEX-01~03）的甘特圖資料："
+    "稼動率、狀態佔比、產能黑數都必須呼叫機台工具取得，不可自行心算或編造。"
+    "機台整體問題用 get_state_breakdown / find_hidden_loss；問到 PM 腔體、Load Port、傳片手臂或某單元的細節時，"
+    "用 get_unit_utilization（各單元忙碌率）或 get_unit_timeline（單元的甘特事件）。"
+    "機台資料是固定的歷史資料。使用者說「最近 N 天、昨天、現在」等相對時間時，必須先呼叫 list_equipment，"
+    "以它回傳的 data_to 當作「現在」往前換算出 YYYY-MM-DD HH:MM 的 start 與 end，絕對不可自己猜日期，也不要用 get_current_time。"
+    "非機台問題（例如一般的目前時間）才用 get_current_time。"
     "取得工具結果後，用自然語言簡潔地回覆使用者。"
 )
 
@@ -217,6 +226,7 @@ async def run_agent(session_id: str, message: str) -> AsyncIterator[dict[str, An
                     messages=[{"role": "system", "content": SYSTEM_PROMPT}, *history],
                     tools=state.tools,
                     stream=True,
+                    think=OLLAMA_THINK,
                     options={
                         "temperature": OLLAMA_TEMPERATURE,
                         **({"num_thread": OLLAMA_NUM_THREAD} if OLLAMA_NUM_THREAD > 0 else {}),
