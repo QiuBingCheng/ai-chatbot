@@ -50,3 +50,6 @@ Thumbs.db
 
 # Local notes for handing a session over to the next one
 SESSION_HANDOFF.md
+# 產生的圖表
+output/
+data/
