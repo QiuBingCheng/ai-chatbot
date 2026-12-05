@@ -138,6 +138,20 @@ def get_state_breakdown(tool_id: str, start: str, end: str) -> dict:
     }
 
 
+def _hidden_loss(tid: str, s: datetime, e: datetime, minutes: dict[tuple[str, str], float]) -> dict[str, float]:
+    """各黑數類別的分鐘數（含速度損失）。"""
+    loss: dict[str, float] = {r: m for (_, r), m in minutes.items() if r in fab_data.HIDDEN_REASONS}
+    # 速度損失：完整落在區間內的 RUN 批次，實際時間超過標準（STD_RUN_MIN）的部分
+    row = _q(
+        """SELECT COUNT(*) AS n, SUM((julianday(end) - julianday(start)) * 1440.0) AS actual
+           FROM tool_events WHERE tool_id = ? AND state = 'RUN' AND start >= ? AND end <= ?""",
+        (tid, s.strftime(DT), e.strftime(DT)),
+    )[0]
+    if row["n"] and row["actual"] > row["n"] * STD_RUN_MIN:
+        loss["SPEED_LOSS"] = row["actual"] - row["n"] * STD_RUN_MIN
+    return loss
+
+
 @mcp.tool()
 def find_hidden_loss(tool_id: str, start: str, end: str) -> dict:
     """找出某機台在時間區間內的「產能黑數」（Hidden Capacity Loss）：
@@ -148,15 +162,7 @@ def find_hidden_loss(tool_id: str, start: str, end: str) -> dict:
     s, e = _window(start, end)
     minutes = _clip(tid, s, e)
     total = sum(minutes.values())
-    loss: dict[str, float] = {r: m for (_, r), m in minutes.items() if r in fab_data.HIDDEN_REASONS}
-    # 速度損失：完整落在區間內的 RUN 批次，實際時間超過標準（STD_RUN_MIN）的部分
-    row = _q(
-        """SELECT COUNT(*) AS n, SUM((julianday(end) - julianday(start)) * 1440.0) AS actual
-           FROM tool_events WHERE tool_id = ? AND state = 'RUN' AND start >= ? AND end <= ?""",
-        (tid, s.strftime(DT), e.strftime(DT)),
-    )[0]
-    if row["n"] and row["actual"] > row["n"] * STD_RUN_MIN:
-        loss["SPEED_LOSS"] = row["actual"] - row["n"] * STD_RUN_MIN
+    loss = _hidden_loss(tid, s, e, minutes)
     ranked = sorted(loss.items(), key=lambda kv: -kv[1])
     hidden_total = sum(loss.values())
     return {
@@ -171,6 +177,28 @@ def find_hidden_loss(tool_id: str, start: str, end: str) -> dict:
         ],
         "run_minutes": round(minutes.get(("RUN", "PRODUCTION"), 0)),
     }
+
+
+@mcp.tool()
+def compare_equipment(start: str, end: str) -> dict:
+    """【問到「所有機台 / 全廠 / 哪一台最高、最低、最差」的比較題時用這個，一次回傳全部機台，不要逐台查】
+    比較全部機台在時間區間內的稼動率、黑數佔比與最大黑數項目，並依稼動率由低到高排序。
+    start、end 格式 YYYY-MM-DD HH:MM。數字由工具計算，不可自行心算。"""
+    s, e = _window(start, end)
+    rows = []
+    for tid in TOOL_IDS:
+        minutes = _clip(tid, s, e)
+        total = sum(minutes.values())
+        loss = _hidden_loss(tid, s, e, minutes)
+        top = max(loss.items(), key=lambda kv: kv[1]) if loss else ("", 0.0)
+        rows.append({
+            "tool_id": tid,
+            "utilization_pct": round(minutes.get(("RUN", "PRODUCTION"), 0) / total * 100, 1),
+            "hidden_loss_pct": round(sum(loss.values()) / total * 100, 1),
+            "top_hidden_loss": {"reason": top[0], "pct": round(top[1] / total * 100, 1)},
+        })
+    rows.sort(key=lambda r: r["utilization_pct"])
+    return {"window": f"{fab_data._fmt(s)} ~ {fab_data._fmt(e)}", "sorted_by": "utilization_pct 由低到高", "tools": rows}
 
 
 def _check_unit(unit: str) -> str:

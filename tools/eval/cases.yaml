@@ -1,0 +1,121 @@
+# 評測題目。判分只用可驗證的事實：呼叫的工具、參數、標準答案（oracle，見 oracles.py）。
+# 欄位說明：
+#   tools          必須呼叫（至少一個符合即可）的工具；參數檢查用 args（只比對有列出的欄位）
+#   no_tools       true = 不應呼叫任何工具
+#   oracle         oracles.py 內的函式名稱；oracle_args 為其參數；回答需包含它算出的關鍵字與數字
+#   reply_any      回答須包含其中任一字串（用於錯誤處理題）
+#   reply_not_regex 回答不可符合此正規表示式（避免模型編造數字）
+
+- id: util-kiyo01
+  category: 單一工具
+  question: "LAM-KIYO-01 從 2026-11-28 00:00 到 2026-12-05 00:00 的稼動率是多少？"
+  expect:
+    tools: [get_state_breakdown]
+    args: {tool_id: LAM-KIYO-01, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+    oracle: utilization
+    oracle_args: {tool_id: LAM-KIYO-01, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+
+- id: util-flex03
+  category: 單一工具
+  question: "LAM-FLEX-03 從 2026-11-28 00:00 到 2026-12-05 00:00 的稼動率是多少？"
+  expect:
+    tools: [get_state_breakdown]
+    args: {tool_id: LAM-FLEX-03, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+    oracle: utilization
+    oracle_args: {tool_id: LAM-FLEX-03, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+
+- id: hl-kiyo02
+  category: 單一工具
+  question: "LAM-KIYO-02 從 2026-11-28 00:00 到 2026-12-05 00:00，產能黑數最大的是哪一項？"
+  expect:
+    tools: [find_hidden_loss]
+    args: {tool_id: LAM-KIYO-02, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+    oracle: top_hidden_loss
+    oracle_args: {tool_id: LAM-KIYO-02, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+
+- id: hl-flex01
+  category: 單一工具
+  question: "LAM-FLEX-01 從 2026-11-28 00:00 到 2026-12-05 00:00，產能黑數最大的是哪一項？"
+  expect:
+    tools: [find_hidden_loss]
+    args: {tool_id: LAM-FLEX-01, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+    oracle: top_hidden_loss
+    oracle_args: {tool_id: LAM-FLEX-01, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+
+- id: hl-flex02
+  category: 單一工具
+  question: "LAM-FLEX-02 從 2026-11-28 00:00 到 2026-12-05 00:00，產能黑數最大的是哪一項？"
+  expect:
+    tools: [find_hidden_loss]
+    args: {tool_id: LAM-FLEX-02, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+    oracle: top_hidden_loss
+    oracle_args: {tool_id: LAM-FLEX-02, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+
+- id: status-kiyo01
+  category: 單一工具
+  question: "LAM-KIYO-01 在 2026-12-03 09:00 的狀態是什麼？"
+  expect:
+    tools: [get_tool_status]
+    args: {tool_id: LAM-KIYO-01, at_time: "2026-12-03 09:00"}
+    oracle: state_at
+    oracle_args: {tool_id: LAM-KIYO-01, at: "2026-12-03 09:00"}
+
+- id: pm-flex01
+  category: 單元層級
+  question: "LAM-FLEX-01 從 2026-11-28 00:00 到 2026-12-05 00:00，哪個 PM 腔體的製程忙碌率最高？"
+  expect:
+    tools: [get_unit_utilization]
+    args: {tool_id: LAM-FLEX-01, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+    oracle: busiest_pm
+    oracle_args: {tool_id: LAM-FLEX-01, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+
+- id: pm-kiyo01
+  category: 單元層級
+  question: "LAM-KIYO-01 從 2026-11-28 00:00 到 2026-12-05 00:00，哪個 PM 腔體的製程忙碌率最高？"
+  expect:
+    tools: [get_unit_utilization]
+    args: {tool_id: LAM-KIYO-01, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+    oracle: busiest_pm
+    oracle_args: {tool_id: LAM-KIYO-01, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+
+- id: multi-lowest
+  category: 多步驟
+  question: "從 2026-11-28 00:00 到 2026-12-05 00:00，所有機台中哪一台的稼動率最低？"
+  expect:
+    tools: [compare_equipment, get_state_breakdown]
+    oracle: lowest_utilization_tool
+    oracle_args: {start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+
+- id: multi-highest-hidden
+  category: 多步驟
+  question: "從 2026-11-28 00:00 到 2026-12-05 00:00，哪一台機台的產能黑數佔比最高？"
+  expect:
+    tools: [compare_equipment, find_hidden_loss]
+    oracle: highest_hidden_pct_tool
+    oracle_args: {start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+
+- id: err-unknown-tool
+  category: 錯誤處理
+  question: "LAM-XX-99 從 2026-11-28 00:00 到 2026-12-05 00:00 的稼動率是多少？"
+  expect:
+    reply_any: ["找不到", "不存在", "沒有這台", "無此", "無法找到", "可用機台", "無法取得", "確認機台代號"]
+    reply_not_regex: "\\d+(\\.\\d+)?\\s*%"
+
+- id: err-out-of-range
+  category: 錯誤處理
+  question: "LAM-KIYO-01 從 2026-01-01 00:00 到 2026-01-02 00:00 的稼動率是多少？"
+  expect:
+    reply_any: ["超出", "範圍", "沒有資料", "無資料", "沒有相關資料"]
+    reply_not_regex: "\\d+(\\.\\d+)?\\s*%"
+
+- id: notool-greeting
+  category: 不該呼叫工具
+  question: "你好，請用一句話介紹你自己。"
+  expect:
+    no_tools: true
+
+- id: notool-concept
+  category: 不該呼叫工具
+  question: "在蝕刻製程中，WAC 是什麼意思？請簡短說明。"
+  expect:
+    no_tools: true

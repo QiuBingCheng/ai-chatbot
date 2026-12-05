@@ -55,6 +55,8 @@ SYSTEM_PROMPT = (
     "機台資料是固定的歷史資料。使用者說「最近 N 天、昨天、現在」等相對時間時，必須先呼叫 list_equipment，"
     "以它回傳的 data_to 當作「現在」往前換算出 YYYY-MM-DD HH:MM 的 start 與 end，絕對不可自己猜日期，也不要用 get_current_time。"
     "非機台問題（例如一般的目前時間）才用 get_current_time。"
+    "要比較多台或全部機台（最高、最低、哪一台）時，用 compare_equipment 一次取得，不要逐台呼叫。"
+    "工具回傳錯誤（例如找不到機台、超出資料範圍）時，直接用白話向使用者說明原因與可用的範圍，不要用相同的參數重試，也不要編造數字。"
     "取得工具結果後，用自然語言簡潔地回覆使用者。"
 )
 
@@ -195,7 +197,14 @@ class ChatRequest(BaseModel):
 
 @app.get("/health")
 async def health() -> dict[str, Any]:
-    return {"ok": True, "model": OLLAMA_MODEL, "tools": [t["function"]["name"] for t in state.tools]}
+    return {
+        "ok": True,
+        "model": OLLAMA_MODEL,
+        "temperature": OLLAMA_TEMPERATURE,
+        "num_ctx": OLLAMA_NUM_CTX,
+        "think": OLLAMA_THINK,
+        "tools": [t["function"]["name"] for t in state.tools],
+    }
 
 
 async def run_agent(session_id: str, message: str) -> AsyncIterator[dict[str, Any]]:
