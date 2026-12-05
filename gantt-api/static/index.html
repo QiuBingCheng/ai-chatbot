@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<title>機台甘特圖</title>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
+<style>
+ body{font:14px system-ui,"Microsoft JhengHei",sans-serif;margin:12px;color:#222}
+ .bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+ label{display:flex;gap:4px;align-items:center} select,input,button{font:inherit;padding:3px 6px}
+ #msg{color:#666} #msg.err{color:#c62828}
+</style></head><body>
+<div class="bar">
+ <label>機台 <select id="tool"></select></label>
+ <label>開始時間 <input id="start" type="datetime-local"></label>
+ <label>長度 <select id="hours"><option>1</option><option selected>2</option><option>4</option><option>8</option><option>12</option></select> 小時</label>
+ <button id="go">查詢</button><button id="latest">最新</button>
+ <span id="msg"></span>
+</div>
+<div id="g" style="width:100%;height:560px"></div>
+<script>
+const COLORS={PROCESS:"#2e7d32",FOUP_IN_PROCESS:"#66bb6a",TRANSFER_ACTIVE:"#1e88e5",SETUP_MAPPING:"#8e24aa",
+ IDLE:"#cfd8dc",IDLE_STARVATION:"#ffb300",WAIT_FOUP:"#ffb300",FOUP_WAIT_OP:"#fb8c00",WAC:"#00acc1",SEASONING:"#6d4c41",
+ QUAL:"#5c6bc0",PM:"#9e9e9e",PM_OVERRUN:"#e65100",DOWN:"#d32f2f"};
+const $=id=>document.getElementById(id), msg=(t,e)=>{$("msg").textContent=t;$("msg").className=e?"err":""};
+const toLocal=s=>s.slice(0,16).replace(" ","T"), toApi=v=>v.replace("T"," ");
+
+async function load(useStart){
+  const p=new URLSearchParams({tool_id:$("tool").value,hours:$("hours").value});
+  if(useStart&&$("start").value)p.set("start",toApi($("start").value));
+  msg("載入中…");
+  const r=await fetch("/api/gantt?"+p);
+  if(!r.ok){msg((await r.json()).detail||r.statusText,true);return}
+  const D=await r.json(); $("start").value=toLocal(D.start); draw(D);
+  msg(`${D.start} ~ ${D.end}　${D.units.reduce((n,u)=>n+u.events.length,0)} 筆事件`);
+}
+function draw(D){
+  const by={};
+  D.units.forEach(u=>u.events.forEach(e=>{
+    const s=e[0].replace(" ","T"),ms=new Date(e[1].replace(" ","T"))-new Date(s);
+    const t=by[e[2]]=by[e[2]]||{type:"bar",orientation:"h",name:e[2],y:[],x:[],base:[],hovertext:[],textposition:"none",
+      marker:{color:COLORS[e[2]]||"#999",line:{width:0.5,color:"#fff"}},hoverinfo:"text",hoverlabel:{align:"left"}};
+    t.y.push(u.id);t.x.push(ms);t.base.push(s);
+    t.hovertext.push(u.id+"<br>"+e[2]+"<br>"+e[0]+" ~ "+e[1].slice(11)+"<br>"+e[3]);
+  }));
+  Plotly.newPlot("g",Object.values(by),{
+    title:{text:D.tool_id+" 甘特圖",font:{size:16}},barmode:"overlay",bargap:0.25,
+    xaxis:{type:"date",range:[D.start.replace(" ","T"),D.end.replace(" ","T")],gridcolor:"#e5e5e5"},
+    yaxis:{categoryorder:"array",categoryarray:D.units.map(u=>u.id),autorange:"reversed"},
+    margin:{l:90,r:20,t:50,b:40},legend:{orientation:"h",y:-0.12}},{responsive:true});
+}
+(async()=>{
+  const T=await (await fetch("/api/tools")).json();
+  $("tool").innerHTML=T.tools.map(t=>`<option value="${t.tool_id}">${t.tool_id}（${t.model}）</option>`).join("");
+  $("start").min=toLocal(T.data_start);$("start").max=toLocal(T.data_end);
+  $("go").onclick=()=>load(true);$("latest").onclick=()=>load(false);
+  $("tool").onchange=$("hours").onchange=()=>load(true);
+  load(false);
+})();
+</script></body></html>
