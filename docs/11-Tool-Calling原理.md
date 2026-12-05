@@ -1,4 +1,6 @@
-# MCP 與模型 Tool Calling 運作原理筆記
+# 11 Tool Calling 與模板轉譯原理
+
+> 這份補的是「模型這一層」：[03-MCP](03-MCP.md) 講 MCP 協定本身，[02-Agent-Loop](02-Agent-Loop.md) 講程式的迴圈，這裡講工具定義**如何變成模型看得懂的文字**，以及模型的輸出如何被還原成工具呼叫。
 
 AI 模型本身並不直接支援 MCP 協定，而是透過 **API 介面層統一標準**與**推論引擎的模板轉譯**來串接外部工具：
 
@@ -66,3 +68,23 @@ For each function call, return a json object with function name and arguments wi
   </tool_call>
   ```
 * **Ollama 解析後回傳給程式的物件**：轉為標準 `message.tool_calls` 屬性，供應用程式呼叫 `mcp.call_tool("get_weather", {"city": "台中"})`。
+
+## 對應到本專案
+
+| 步驟 | 本專案的位置 |
+|---|---|
+| MCP Tool 定義 → OpenAI JSON Schema | `chatbot/app.py` 的 `to_ollama_tool()` |
+| 傳給推論引擎 | `state.ollama.chat(..., tools=state.tools)` |
+| 模板渲染成文字 | Ollama 內部（模型的 `TEMPLATE`），本專案不處理 |
+| 反向解析 `tool_calls` | Ollama 解析後放在 `chunk.message.tool_calls` |
+| 解析失敗時的備援 | `extract_text_tool_calls()`（見 [02](02-Agent-Loop.md)） |
+
+## 這個原理解釋了哪些現象
+
+- **工具定義會吃 context**：渲染後的 `<tools>` 全部塞在 system prompt 裡，所以工具越多，每次請求的固定 token 越多（本專案約 3000 token，見 [05](05-Streaming與效能.md)）。
+- **工具描述寫得好不好，直接影響選工具**：`description` 就是模型讀到的說明書（見 [03](03-MCP.md) 的工具設計心得）。
+- **小模型有時把工具呼叫當一般文字輸出**：模型沒有照格式輸出 `<tool_call>` 標籤（或標籤壞掉）時，推論引擎的反向解析抓不到，`tool_calls` 會是空的、JSON 變成回答文字，這就是備援函式存在的原因。
+- **不同模型的模板不同**：Qwen 系列用 `<tool_call>`，其他模型（Llama、Mistral 等）的特殊標記不一樣；換模型時，MCP 與應用程式不用改，是推論引擎的模板在負責轉譯。
+- **Qwen3 的 thinking**：模型可能先輸出 `<think>...</think>`，所以專案預設以 `OLLAMA_THINK=0` 關閉。
+
+可以用 `ollama show --modelfile qwen3:14b` 看實際的 `TEMPLATE`，驗證上面附錄的渲染結果。

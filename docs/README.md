@@ -9,6 +9,7 @@
 | 基礎 | [01-架構總覽](01-架構總覽.md) | 專案元件、系統架構、Docker 網路 |
 | 核心 | [02-Agent-Loop](02-Agent-Loop.md) | 工具呼叫流程、Chatbot 程式的責任 |
 | 核心 | [03-MCP](03-MCP.md) | MCP 概念與 tools/list、tools/call 流程 |
+| 核心 | [11-Tool-Calling原理](11-Tool-Calling原理.md) | 工具定義如何變成模型看得懂的文字、輸出如何被解析 |
 | 功能 | [04-對話歷史與持久化](04-對話歷史與持久化.md) | History、tool call 配對、SQLite |
 | 功能 | [05-Streaming與效能](05-Streaming與效能.md) | SSE、推論速度觀察 |
 | 維運 | [06-Docker與部署](06-Docker與部署.md) | Compose、重建指令 |

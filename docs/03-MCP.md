@@ -2,6 +2,8 @@
 
 MCP（Model Context Protocol）標準化模型應用程式與外部工具/資料來源之間的整合方式。
 
+> 模型這一層（工具定義如何被渲染成提示、輸出如何被解析）見 [11-Tool-Calling原理](11-Tool-Calling原理.md)。
+
 ## 常見概念
 
 - **MCP Client**：由 Chatbot 端使用，負責連線與發出請求。
