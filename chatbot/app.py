@@ -233,6 +233,12 @@ async def run_agent(session_id: str, message: str) -> AsyncIterator[dict[str, An
                     },
                 )
                 async for chunk in stream:
+                    if chunk.get("done"):  # 最後一塊帶有 token 統計
+                        log.info(
+                            "[%s] 第 %d 輪 token：輸入 %s、輸出 %s、模型耗時 %.1fs",
+                            session_id, round_no, chunk.get("prompt_eval_count"), chunk.get("eval_count"),
+                            (chunk.get("total_duration") or 0) / 1e9,
+                        )
                     part = chunk.message
                     if part.content:
                         content += part.content
