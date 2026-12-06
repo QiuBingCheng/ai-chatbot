@@ -19,9 +19,6 @@ from pathlib import Path
 
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from oracles import ALIASES, ORACLES  # noqa: E402
-
 ROOT = Path(__file__).resolve().parent.parent.parent
 
 
@@ -55,26 +52,77 @@ def arg_match(want: dict, got: dict) -> bool:
     return True
 
 
+# 回答可能用中文名稱描述，不一定寫代號；任一別名出現都算正確
+ALIASES = {
+    "WAIT_LOT": ["等貨", "沒有 Lot", "無貨"], "WAIT_OP": ["等人", "等操作", "搬運"], "MICRO_IDLE": ["零碎", "小停頓"],
+    "WAC": ["自動清潔", "Waferless"], "SEASONING": ["調適", "Seasoning"], "QUAL": ["驗證", "Qual"],
+    "PM_OVERRUN": ["PM 超時", "超時"], "SPEED_LOSS": ["速度損失", "變慢", "製程時間"],
+}
+NUM = r"\d+(?:\.\d+)?"
+
+
+def has_label(reply: str, label: str) -> bool:
+    return any(w.upper() in reply.upper() for w in [label, *ALIASES.get(label, [])])
+
+
+def has_number(reply: str, n: float, tol: float) -> bool:
+    return any(abs(float(x) - n) <= tol for x in re.findall(NUM, reply))
+
+
+def pick_value(spec: dict, result: dict):
+    """從「工具自己的回傳」挑出該題的答案（不重新計算）。回傳 (標籤或 None, 數值或 None)。"""
+    if "field" in spec:
+        v = result.get(spec["field"])
+        return (None, float(v)) if isinstance(v, (int, float)) else (str(v), None)
+    src = result[spec["from"]]
+    items = src.items() if isinstance(src, dict) else [(x.get(spec.get("label", "")), x) for x in src]
+    items = [(k, v) for k, v in items if k and str(k).startswith(spec.get("prefix", ""))]
+    pick = (max if spec["mode"] == "max" else min)(items, key=lambda kv: kv[1][spec["by"]])
+    return pick[0], float(pick[1][spec["by"]])
+
+
 def judge(case: dict, reply: str, calls: list[dict], tol: float) -> list[str]:
+    """判分只看三件事：模型的行為（選工具、填參數）、回答是否忠於「工具自己的回傳」、錯誤處理。
+    不重算任何數字 —— 工具算得對不對，由 mcp-server/tests 的單元測試負責。"""
     ex, fails = case["expect"], []
     names = [c["name"] for c in calls]
     if ex.get("no_tools") and calls:
         fails.append(f"不該呼叫工具，卻呼叫了 {names}")
+
     if "tools" in ex:
         cands = [c for c in calls if c["name"] in ex["tools"]]
         if not cands:
             fails.append(f"沒有呼叫預期工具 {ex['tools']}（實際：{names or '無'}）")
-        elif "args" in ex and not any(arg_match(ex["args"], c["arguments"]) for c in cands):
-            fails.append(f"參數不符：預期 {ex['args']}，實際 {[c['arguments'] for c in cands]}")
-    if "oracle" in ex:
-        truth = ORACLES[ex["oracle"]](**ex.get("oracle_args", {}))
-        for s in truth.get("contain", []):
-            if not any(w.upper() in reply.upper() for w in [s, *ALIASES.get(s, [])]):
-                fails.append(f"回答缺少 {s}")
-        nums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", reply)]
-        for n in truth.get("numbers", []):
-            if not any(abs(x - n) <= tol for x in nums):
-                fails.append(f"回答沒有出現接近 {n} 的數字")
+        else:
+            ok = [c for c in cands if arg_match(ex.get("args", {}), c["arguments"])]
+            if not ok:
+                fails.append(f"參數不符：預期 {ex['args']}，實際 {[c['arguments'] for c in cands]}")
+
+    if calls and "reply_any" not in ex:  # 忠實度：回答中的小數／百分比數字，必須出現在工具回傳裡
+        seen = [float(x) for c in calls for x in re.findall(NUM, str(c.get("result", "")))]
+        for m in re.finditer(rf"({NUM})\s*(%?)", reply):
+            x, is_pct = float(m.group(1)), bool(m.group(2))
+            if "." in m.group(1) or is_pct:
+                t = tol if "." not in m.group(1) else 0.05
+                if not any(abs(x - y) <= t for y in seen):
+                    fails.append(f"回答中的數字 {m.group(0).strip()} 沒有出現在工具回傳（疑似編造或自行計算）")
+                    break
+
+    if "pick" in ex:
+        spec = ex["pick"]
+        call = next((c for c in calls if c["name"] == spec["tool"]), None)
+        if call is None:
+            fails.append(f"沒有呼叫 {spec['tool']}，無法對照答案")
+        else:
+            try:
+                label, num = pick_value(spec, json.loads(call["result"]))
+                if label is not None and not has_label(reply, label):
+                    fails.append(f"回答缺少工具結果指出的答案 {label}")
+                if num is not None and not has_number(reply, num, tol):
+                    fails.append(f"回答沒有出現工具結果的數字 {num}")
+            except Exception as e:  # noqa: BLE001
+                fails.append(f"無法解析工具結果：{e}")
+
     if "reply_any" in ex and not any(s in reply for s in ex["reply_any"]):
         fails.append(f"回答沒有提到 {ex['reply_any']} 其中之一")
     if "reply_not_regex" in ex and re.search(ex["reply_not_regex"], reply):

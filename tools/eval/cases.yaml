@@ -1,8 +1,10 @@
-# 評測題目。判分只用可驗證的事實：呼叫的工具、參數、標準答案（oracle，見 oracles.py）。
+# 評測題目：驗證「模型的行為」，不重算任何數字（工具算得對不對由 mcp-server/tests 負責）。
 # 欄位說明：
 #   tools          必須呼叫（至少一個符合即可）的工具；參數檢查用 args（只比對有列出的欄位）
 #   no_tools       true = 不應呼叫任何工具
-#   oracle         oracles.py 內的函式名稱；oracle_args 為其參數；回答需包含它算出的關鍵字與數字
+#   pick           從「該工具自己的回傳」挑出答案（field=取欄位；from+by+mode=清單/字典中取最大或最小，
+#                  label=名稱欄位，prefix=只看 key 開頭符合者），回答需包含該名稱與數字
+#   （通用）       只要有呼叫工具，回答中的小數／百分比數字都必須出現在工具回傳裡（忠實度檢查）
 #   reply_any      回答須包含其中任一字串（用於錯誤處理題）
 #   reply_not_regex 回答不可符合此正規表示式（避免模型編造數字）
 
@@ -12,8 +14,7 @@
   expect:
     tools: [get_state_breakdown]
     args: {tool_id: LAM-KIYO-01, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
-    oracle: utilization
-    oracle_args: {tool_id: LAM-KIYO-01, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+    pick: {tool: get_state_breakdown, field: utilization_pct}
 
 - id: util-flex03
   category: 單一工具
@@ -21,8 +22,7 @@
   expect:
     tools: [get_state_breakdown]
     args: {tool_id: LAM-FLEX-03, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
-    oracle: utilization
-    oracle_args: {tool_id: LAM-FLEX-03, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+    pick: {tool: get_state_breakdown, field: utilization_pct}
 
 - id: hl-kiyo02
   category: 單一工具
@@ -30,8 +30,7 @@
   expect:
     tools: [find_hidden_loss]
     args: {tool_id: LAM-KIYO-02, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
-    oracle: top_hidden_loss
-    oracle_args: {tool_id: LAM-KIYO-02, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+    pick: {tool: find_hidden_loss, from: items, by: pct, mode: max, label: reason}
 
 - id: hl-flex01
   category: 單一工具
@@ -39,8 +38,7 @@
   expect:
     tools: [find_hidden_loss]
     args: {tool_id: LAM-FLEX-01, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
-    oracle: top_hidden_loss
-    oracle_args: {tool_id: LAM-FLEX-01, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+    pick: {tool: find_hidden_loss, from: items, by: pct, mode: max, label: reason}
 
 - id: hl-flex02
   category: 單一工具
@@ -48,8 +46,7 @@
   expect:
     tools: [find_hidden_loss]
     args: {tool_id: LAM-FLEX-02, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
-    oracle: top_hidden_loss
-    oracle_args: {tool_id: LAM-FLEX-02, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+    pick: {tool: find_hidden_loss, from: items, by: pct, mode: max, label: reason}
 
 - id: status-kiyo01
   category: 單一工具
@@ -57,8 +54,7 @@
   expect:
     tools: [get_tool_status]
     args: {tool_id: LAM-KIYO-01, at_time: "2026-12-03 09:00"}
-    oracle: state_at
-    oracle_args: {tool_id: LAM-KIYO-01, at: "2026-12-03 09:00"}
+    pick: {tool: get_tool_status, field: state}
 
 - id: pm-flex01
   category: 單元層級
@@ -66,8 +62,7 @@
   expect:
     tools: [get_unit_utilization]
     args: {tool_id: LAM-FLEX-01, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
-    oracle: busiest_pm
-    oracle_args: {tool_id: LAM-FLEX-01, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+    pick: {tool: get_unit_utilization, from: units, prefix: PM, by: busy_pct, mode: max}
 
 - id: pm-kiyo01
   category: 單元層級
@@ -75,24 +70,21 @@
   expect:
     tools: [get_unit_utilization]
     args: {tool_id: LAM-KIYO-01, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
-    oracle: busiest_pm
-    oracle_args: {tool_id: LAM-KIYO-01, start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+    pick: {tool: get_unit_utilization, from: units, prefix: PM, by: busy_pct, mode: max}
 
 - id: multi-lowest
   category: 多步驟
   question: "從 2026-11-28 00:00 到 2026-12-05 00:00，所有機台中哪一台的稼動率最低？"
   expect:
-    tools: [compare_equipment, get_state_breakdown]
-    oracle: lowest_utilization_tool
-    oracle_args: {start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+    tools: [compare_equipment]
+    pick: {tool: compare_equipment, from: tools, by: utilization_pct, mode: min, label: tool_id}
 
 - id: multi-highest-hidden
   category: 多步驟
   question: "從 2026-11-28 00:00 到 2026-12-05 00:00，哪一台機台的產能黑數佔比最高？"
   expect:
-    tools: [compare_equipment, find_hidden_loss]
-    oracle: highest_hidden_pct_tool
-    oracle_args: {start: "2026-11-28 00:00", end: "2026-12-05 00:00"}
+    tools: [compare_equipment]
+    pick: {tool: compare_equipment, from: tools, by: hidden_loss_pct, mode: max, label: tool_id}
 
 - id: err-unknown-tool
   category: 錯誤處理
